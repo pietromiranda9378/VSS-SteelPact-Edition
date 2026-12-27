@@ -63,6 +63,7 @@ public final class SrtgLodSource implements PredictionLodSource {
     private final int powderSnowBlockId;
     private final int fallbackStoneId;
     private final AtomicIntegerArray stateToBlockId;
+    private final AtomicIntegerArray stateSkipThinCap;
     private final AtomicLongArray biomeCacheKeys = new AtomicLongArray(BIOME_CACHE_SIZE);
     private final AtomicIntegerArray biomeCacheValues = new AtomicIntegerArray(BIOME_CACHE_SIZE);
     private final List<Holder<Biome>> biomes;
@@ -81,8 +82,10 @@ public final class SrtgLodSource implements PredictionLodSource {
         this.powderSnowBlockId = BuiltInRegistries.BLOCK.getId(Blocks.POWDER_SNOW);
         this.fallbackStoneId = BuiltInRegistries.BLOCK.getId(Blocks.STONE);
         this.stateToBlockId = new AtomicIntegerArray(Math.max(1, session.stateCount()));
+        this.stateSkipThinCap = new AtomicIntegerArray(Math.max(1, session.stateCount()));
         for (int i = 0; i < this.stateToBlockId.length(); i++) {
             this.stateToBlockId.set(i, -1);
+            this.stateSkipThinCap.set(i, 0);
         }
         for (int i = 0; i < BIOME_CACHE_SIZE; i++) {
             this.biomeCacheValues.set(i, -1);
@@ -151,7 +154,7 @@ public final class SrtgLodSource implements PredictionLodSource {
 
     @Override
     public int cacheRevision() {
-        return 1;
+        return 2;
     }
 
     @Override
@@ -254,7 +257,7 @@ public final class SrtgLodSource implements PredictionLodSource {
                             continue;
                         }
                         int base = (nativeRow + rx) * SrtgNativeBridge.INTS_PER_COLUMN;
-                        ClientColumnSample built = buildSample(cols, base, runs, runsLen, buf);
+                        ClientColumnSample built = buildSample(cols, base, runs, runsLen, buf, safeStep);
                         cacheBiome(originX + rx * safeStep, originZ + rz * safeStep, built.biomeIndex());
                         target[at] = built;
                     }
@@ -299,7 +302,7 @@ public final class SrtgLodSource implements PredictionLodSource {
         return needed;
     }
 
-    private ClientColumnSample buildSample(IntBuffer cols, int base, IntBuffer runs, int runsLen, Scratch buf) {
+    private ClientColumnSample buildSample(IntBuffer cols, int base, IntBuffer runs, int runsLen, Scratch buf, int step) {
         int ground = clamp(cols.get(base + COL_GROUND), minY + 2, maxY - 2);
         int soilDepth = Math.max(0, cols.get(base + COL_SOIL_DEPTH));
         int soilStart = Math.max(minY, ground - 1 - soilDepth);
@@ -343,19 +346,25 @@ public final class SrtgLodSource implements PredictionLodSource {
             int rawCap = cols.get(base + COL_CAP);
             if (rawCap >= 0 && !hasLowRun) {
                 int capId = resolveBlockId(rawCap, airBlockId);
-                if (capId != airBlockId) {
+                boolean snow = isSnowBlock(capId);
+                boolean allowCap = capId != airBlockId
+                        && (step >= 2 ? (snow || capId == iceBlockId) : !isThinCapState(rawCap));
+                if (allowCap) {
                     buf.emitRun(cursor, cursor + 1, capId, FLUID_SOLID, airBlockId);
-                    if (isSnowBlock(capId)) {
+                    if (snow) {
                         flags |= ClientColumnSample.FLAG_SNOW;
                     }
                     topBlock = capId;
                     surfaceY = cursor + 1;
+                    cursor = cursor + 1;
                 }
-                cursor = cursor + 1;
             }
         }
 
-        if (validRuns) {
+        // At coarse steps (>= 4 blocks per cell), single sampled structures and trees extrude into
+        // oversized floating prisms; emit terrain/water/snow only so distant hills retain clean contour.
+        boolean emitDetails = step < 4;
+        if (emitDetails && validRuns) {
             for (int k = 0; k < runCount; k++) {
                 int rIdx = (runFrom + k) * 3;
                 int rBot = Math.max(cursor, runs.get(rIdx));
@@ -374,7 +383,7 @@ public final class SrtgLodSource implements PredictionLodSource {
         int crownBottom = cols.get(base + COL_CROWN_BOTTOM);
         int crownTop = Math.min(maxY - 1, cols.get(base + COL_CROWN_TOP));
         int treeHeight = 0;
-        if (crownBottom != Integer.MIN_VALUE && crownTop > Math.max(cursor, crownBottom)) {
+        if (emitDetails && crownBottom != Integer.MIN_VALUE && crownTop > Math.max(cursor, crownBottom)) {
             int cBot = Math.max(cursor, crownBottom);
             int rawTrunk = cols.get(base + COL_TRUNK);
             if (rawTrunk >= 0 && cBot > cursor) {
@@ -410,6 +419,13 @@ public final class SrtgLodSource implements PredictionLodSource {
         return blockId == snowBlockId || blockId == snowLayerBlockId || blockId == powderSnowBlockId;
     }
 
+    private boolean isThinCapState(int stateId) {
+        if (stateId < 0 || stateId >= stateSkipThinCap.length()) {
+            return false;
+        }
+        return stateSkipThinCap.get(stateId) == 1;
+    }
+
     private int resolveBlockId(int stateId, int fallbackId) {
         if (stateId < 0 || stateId >= stateToBlockId.length()) {
             return fallbackId;
@@ -420,25 +436,95 @@ public final class SrtgLodSource implements PredictionLodSource {
         }
         String raw = session.stateString(stateId);
         int id = fallbackId;
+        int thinCap = 0;
         if (raw != null && !raw.isEmpty()) {
-            BlockState state = SrtgNativeBridge.parseState(raw, session.vanilla());
-            Block block = state.getBlock();
-            if (block != Blocks.AIR || raw.startsWith("minecraft:air")) {
-                id = BuiltInRegistries.BLOCK.getId(block);
+            int bracket = raw.indexOf('[');
+            String name = bracket > 0 ? raw.substring(0, bracket) : raw;
+            if (name.startsWith("terraintool:")) {
+                String path = name.substring("terraintool:".length());
+                Block mapped = mapTerrainToolBlock(path);
+                id = BuiltInRegistries.BLOCK.getId(mapped);
+                if (path.endsWith("_layer") && isThinLayerProperty(raw, bracket)) {
+                    thinCap = 1;
+                }
             } else {
-                int bracket = raw.indexOf('[');
-                String name = bracket > 0 ? raw.substring(0, bracket) : raw;
-                ResourceLocation rl = ResourceLocation.tryParse(name);
-                if (rl != null) {
-                    var found = BuiltInRegistries.BLOCK.getOptional(rl);
-                    if (found.isPresent()) {
-                        id = BuiltInRegistries.BLOCK.getId(found.get());
+                // Always enable SRTG's built-in 1.21+ -> 1.20.1 vanilla substitution fallback.
+                BlockState state = SrtgNativeBridge.parseState(raw, true);
+                Block block = state.getBlock();
+                if (block != Blocks.AIR || name.equals("minecraft:air")) {
+                    id = BuiltInRegistries.BLOCK.getId(block);
+                } else {
+                    ResourceLocation rl = ResourceLocation.tryParse(name);
+                    if (rl != null) {
+                        var found = BuiltInRegistries.BLOCK.getOptional(rl);
+                        if (found.isPresent()) {
+                            id = BuiltInRegistries.BLOCK.getId(found.get());
+                        }
                     }
                 }
             }
         }
+        stateSkipThinCap.set(stateId, thinCap);
         stateToBlockId.compareAndSet(stateId, -1, id);
         return id;
+    }
+
+    private static boolean isThinLayerProperty(String raw, int bracket) {
+        if (bracket < 0) {
+            return true;
+        }
+        int layersIdx = raw.indexOf("layers=", bracket);
+        if (layersIdx < 0) {
+            return false;
+        }
+        int digitIdx = layersIdx + "layers=".length();
+        if (digitIdx >= raw.length()) {
+            return false;
+        }
+        char c = raw.charAt(digitIdx);
+        return c >= '1' && c <= '3';
+    }
+
+    private static Block mapTerrainToolBlock(String path) {
+        return switch (path) {
+            // 13 full-height ground layers (PredictionVoxySource uses defaultBlockState(), where *_layer is 2/16 tall).
+            case "andesite_layer" -> Blocks.ANDESITE;
+            case "coarse_dirt_layer" -> Blocks.COARSE_DIRT;
+            case "dirt_layer" -> Blocks.DIRT;
+            case "grass_layer" -> Blocks.GRASS_BLOCK;
+            case "gravel_layer" -> Blocks.GRAVEL;
+            case "moss_layer" -> Blocks.MOSS_BLOCK;
+            case "mud_layer" -> Blocks.MUD;
+            case "podzol_layer" -> Blocks.PODZOL;
+            case "red_sand_layer" -> Blocks.RED_SAND;
+            case "sand_layer" -> Blocks.SAND;
+            case "smooth_basalt_layer" -> Blocks.SMOOTH_BASALT;
+            case "stone_layer" -> Blocks.STONE;
+            case "tuff_layer" -> Blocks.TUFF;
+            // 24 foliage blocks -> vanilla 1.20.1 leaves (avoids missing/opaque-black foliage textures in coarse LODs).
+            case "acacia_foliage" -> Blocks.ACACIA_LEAVES;
+            case "aspen_foliage", "birch_foliage", "yellow_poplar_foliage" -> Blocks.BIRCH_LEAVES;
+            case "azalea_foliage" -> Blocks.AZALEA_LEAVES;
+            case "cherry_foliage" -> Blocks.CHERRY_LEAVES;
+            case "dark_oak_foliage" -> Blocks.DARK_OAK_LEAVES;
+            case "fan_palm_foliage", "jungle_foliage", "palm_foliage" -> Blocks.JUNGLE_LEAVES;
+            case "fir_foliage", "juniper_foliage", "larch_foliage", "pine_foliage", "spruce_foliage" -> Blocks.SPRUCE_LEAVES;
+            case "mangrove_foliage" -> Blocks.MANGROVE_LEAVES;
+            case "beech_foliage", "hawthorn_foliage", "maple_foliage", "oak_foliage",
+                    "orange_poplar_foliage", "pale_oak_foliage", "red_poplar_foliage", "willow_foliage" -> Blocks.OAK_LEAVES;
+            // 10 branch + 10 fallen_log variants -> vanilla 1.20.1 logs.
+            case "acacia_branch", "acacia_fallen_log" -> Blocks.ACACIA_LOG;
+            case "birch_branch", "birch_fallen_log" -> Blocks.BIRCH_LOG;
+            case "cherry_branch", "cherry_fallen_log" -> Blocks.CHERRY_LOG;
+            case "dark_oak_branch", "dark_oak_fallen_log" -> Blocks.DARK_OAK_LOG;
+            case "jungle_branch", "jungle_fallen_log" -> Blocks.JUNGLE_LOG;
+            case "mangrove_branch", "mangrove_fallen_log" -> Blocks.MANGROVE_LOG;
+            case "spruce_branch", "spruce_fallen_log" -> Blocks.SPRUCE_LOG;
+            case "oak_branch", "oak_fallen_log", "pale_oak_branch", "pale_oak_fallen_log",
+                    "poplar_branch", "poplar_fallen_log" -> Blocks.OAK_LOG;
+            // Thin flora, saplings, litter, moss carpets, vines, and small cacti become air in LOD columns.
+            default -> Blocks.AIR;
+        };
     }
 
     private static int clamp(int value, int min, int max) {

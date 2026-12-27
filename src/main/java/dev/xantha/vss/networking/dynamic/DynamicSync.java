@@ -127,12 +127,15 @@ public final class DynamicSync {
         if (c.farTerrainDamagePriority) DirtyColumnBroadcaster.impact(level, (int)Math.floor(pos.x),
                 (int)Math.floor(pos.z), Math.min(64, (int)Math.ceil(radius) + 1));
         if (!c.farExplosionSyncEnabled) return;
+        // SuperbWarfare renders its own high-resolution distant impact/blast VFX; avoid stacking
+        // VSS's low-poly debugQuads octagon billboard on top of SBW cannon/shell/missile explosions.
+        if (explosion.getClass().getName().contains("superbwarfare")) return;
         Scene scene = SCENES.computeIfAbsent(level, k -> new Scene());
         if (scene.pending.size() >= 128) { scene.pending.removeFirst(); dropped++; }
         long sequence = ++blasts;
         int tick = level.getServer().getTickCount();
         scene.pending.add(new Blast(new Item(BLAST, new UUID(tick, sequence), (int)sequence, null, pos,
-                radius, explosion.getClass().getName().contains("superbwarfare") ? 1 : 0, 0, 0, 0, null), tick));
+                radius, 0, 0, 0, 0, null), tick));
     }
 
     public static void clear() {

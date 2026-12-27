@@ -1,5 +1,17 @@
 # Voxy Server Side Horizon 更新日志
 
+## 0.3.9-steelpact.2-forge-1.20.1 (SteelPact Edition)
+
+- **SRTG LOD (`SrtgLodSource`, `cacheRevision: 1 -> 2`):**
+  - Mapeamento explícito dos 13 blocos `terraintool:*_layer` para blocos sólidos vanilla equivalentes (evita que `defaultBlockState()` renderize lajes de `2/16` de altura que destruíam o contorno do terreno previsto).
+  - Mapeamento explícito dos 24 blocos `terraintool:*_foliage` para `*_leaves` vanilla e dos 20 blocos `*_branch`/`*_fallen_log` para `*_log` vanilla; flora fina, mudas, serapilheira e cactos pequenos mapeados para `air` em LODs.
+  - Fallback `SrtgNativeBridge.parseState(raw, true)` (`Substitutes.parse(raw, true)`) sempre ativo para traduzir nomes 1.21+ (`pale_oak`, `short_grass`, etc.) para 1.20.1.
+  - Filtragem por passo (`safeStep`): em `step >= 4`, ignora `TRUNK`, `FOLIAGE` e `runs[]` (evita extrusão de árvores/estruturas em prismas gigantes flutuantes); em `step >= 2`, promove `CAP` somente para neve/gelo; em `step == 1`, descarta camadas finas (`layers=1..3`).
+  - Incremento de `cacheRevision()` para `2`, invalidando automaticamente caches antigos de previsão no cliente.
+- **Explosões distantes do SuperbWarfare (`DynamicSync` + `DynamicRenderer`):**
+  - Mantém `DirtyColumnBroadcaster.impact(...)` ativo para sincronizar crateras em tempo real, mas deixa de emitir e renderizar o octógono `debugQuads` (`DynamicRenderer.puff`) para explosões `superbwarfare` além de `64` blocos (`d > 4096`), que gerava uma explosão gigante (`r * 2.1`, ~21 m no 30mm HE do BMP-3M), borrada e low-poly sobreposta aos efeitos reais de alta resolução.
+- **Nota de configuração recomendada (`voxy-config.json`):** usar `"leaf_lod_mode": "balanced"` (no modo `"fast"`, o Voxy desabilita alpha discard em folhas e como 71–85% dos pixels transparentes das folhagens do SRTG possuem `RGB=(0,0,0)`, as copas ficam totalmente pretas).
+
 ## 0.3.9-steelpact.1-forge-1.20.1 (SteelPact Edition)
 
 - Baseado em `wish131400/voxy-server-side-forge` (`182b4fe`, `0.3.9-forge-1.20.1`, protocolo `62`, licença `MIT`).

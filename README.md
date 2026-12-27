@@ -2,13 +2,15 @@
 
 Fork pública **MIT** de [wish131400/voxy-server-side-forge](https://github.com/wish131400/voxy-server-side-forge) (`0.3.9-forge-1.20.1`, protocolo `62`) mantida para o modpack **SteelPact**.
 
-### Patches desta edição (`0.3.9-steelpact.1-forge-1.20.1`)
+### Patches desta edição (`0.3.9-steelpact.2-forge-1.20.1`)
 - **Compatibilidade nativa com Sprez's Realistic Terrain Generator (`terraintool` / SRTG 1.0.2+)** via `src/compat/srtg/`:
   - `SrtgNativeBridge`: ponte por reflexão opcional (sem dependência obrigatória e sem embutir código/nativos do SRTG).
   - `SrtgSnapshotProvider`: publica o `world.json` ativo do servidor (`TerrainSnapshot.lod("srtg:continents", 1, ...)`), garantindo paridade exata entre singleplayer e multiplayer dedicado.
-  - `SrtgLodSource`: `PredictionLodSource` client-side usando `Native.lod(...)` (`FarColumns`) em lote para gerar terreno, solo, rocha, água, gelo, neve, `runs[]` (estruturas/saliências) e troncos/copas de árvores direto da seed, sem gerar chunks reais.
-  - Reutilização segura do handle `TerrainWorld` em singleplayer (evita recalcular o cache do continente e duplicar RAM) + cache lock-free de biomas (`16K` slots) para consultas rápidas de tint/cor.
-  - Compatibilidade verificada com `neo-voxy-0.3.5-local-waterfix.1-mc1.20.1-forge-client.jar` (`StrictVoxyIngestPlugin` já cobre o *water-fix fork*; 36/36 classes `me.cortex.voxy.*` presentes).
+  - `SrtgLodSource` (revisão de cache `2`): mapeia explicitamente os `13` blocos `terraintool:*_layer` para blocos sólidos vanilla, os `24` `terraintool:*_foliage` para `*_leaves` vanilla, `*_branch`/`*_fallen_log` para `*_log` vanilla e descarta flora fina/serapilheira; usa fallback `Substitutes.parse(raw, true)` para IDs 1.21+; filtra `TRUNK`, `FOLIAGE` e `runs[]` em `step >= 4` (elimina prismas flutuantes gigantes em LODs distantes) e só promove `CAP` para neve/gelo em `step >= 2` (ou camadas `>= 4` em `step == 1`).
+  - Reutilização segura do handle `TerrainWorld` em singleplayer + cache lock-free de biomas (`16K` slots).
+- **Fix de explosões distantes de veículos/canhões (`DynamicSync` + `DynamicRenderer`):**
+  - Mantém `DirtyColumnBroadcaster.impact(...)` (sincronia prioritária de crateras), mas suprime o billboard `debugQuads` octogonal de baixa resolução do VSS para explosões do SuperbWarfare (`> 64 m`), evitando que projéteis como o 30mm HE do BMP-3M exibam uma explosão gigante, borrada e low-poly em cima dos efeitos de alta resolução nativos.
+  - Compatibilidade verificada com `neo-voxy-0.3.5-local-waterfix.1-mc1.20.1-forge-client.jar`.
 
 ---
 

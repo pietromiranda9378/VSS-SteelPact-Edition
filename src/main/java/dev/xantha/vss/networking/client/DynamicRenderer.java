@@ -208,6 +208,8 @@ public final class DynamicRenderer {
                 continue;
             }
             if (i.kind() == BLAST) {
+                // Skip SuperbWarfare blasts even when sent by an older VSS server; SBW handles them natively.
+                if (i.pitch() == 1.0f) continue;
                 while (flashes.size() >= Mth.clamp((frame.flags() & ~REUSE) >> 2, 1, 64)) flashes.removeFirst();
                 flashes.addLast(new Flash(i, now, (frame.flags() & 2) != 0));
             } else if (i.kind() == REMOVE) {
