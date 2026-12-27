@@ -21,6 +21,7 @@ public final class VSSMod {
         VSSLogger.configureDebug(() -> dev.xantha.vss.config.VSSClientConfig.CONFIG.debugLogging
                 || dev.xantha.vss.config.VSSServerConfig.CONFIG.debugLogging);
         VSSNetworking.register();
+        dev.xantha.vss.compat.srtg.SrtgCompat.registerServer();
         MinecraftForge.EVENT_BUS.register(VSSServerNetworking.class);
         MinecraftForge.EVENT_BUS.register(FarPlayerBroadcaster.class);
         MinecraftForge.EVENT_BUS.register(VSSServerCommands.class);
@@ -37,6 +38,7 @@ public final class VSSMod {
             ModCompat.init();
             dev.xantha.vss.client.prediction.PredictionTerrainBackends.register(
                     new dev.xantha.vss.client.prediction.TerraBlenderBackend());
+            dev.xantha.vss.compat.srtg.SrtgCompat.registerClient();
             MinecraftForge.EVENT_BUS.register(VSSClientNetworking.class);
             MinecraftForge.EVENT_BUS.register(FarPlayerClientRenderer.class);
             MinecraftForge.EVENT_BUS.register(dev.xantha.vss.networking.client.VSSClientCommands.class);

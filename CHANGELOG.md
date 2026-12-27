@@ -1,5 +1,14 @@
 # Voxy Server Side Horizon 更新日志
 
+## 0.3.9-steelpact.1-forge-1.20.1 (SteelPact Edition)
+
+- Baseado em `wish131400/voxy-server-side-forge` (`182b4fe`, `0.3.9-forge-1.20.1`, protocolo `62`, licença `MIT`).
+- **Novo (`src/compat/srtg/`):** adaptador opcional para **Sprez's Realistic Terrain Generator (`terraintool`)** usando `TerrainSnapshots` + `PredictionLodBackends` (`srtg:continents`, revisão `1`).
+  - `SrtgNativeBridge`: reflexão segura sem dependência obrigatória em tempo de execução; em singleplayer empresta o handle `TerrainWorld` ativo via `enter()`/`exit()` sem transferir ownership; em multiplayer dedicado abre e fecha um handle nativo próprio a partir da definição sincronizada pelo servidor.
+  - `SrtgSnapshotProvider`: detecta `ContinentsChunkGenerator` e envia a definição exata (`world.json` salvo ou `ContinentsSettings` aplicado), `minY`, `height` e modo de terreno (`blocky`/`smooth`/`vanilla`).
+  - `SrtgLodSource`: consulta `Native.lod(...)` em lote via `sampleGrid(...)` com buffers diretos reutilizados por thread, converte `FarColumns` (rocha, solo, superfície, água, gelo, `CAP`/neve, `runs[]`, tronco e copa de árvore) em `PredictionColumnVolume` + `ClientColumnSample` e mantém cache lock-free de biomas (`16384` slots).
+- **Verificação:** `compileJava`, `jar`, `reobfJar`, `architectureTest` (ArchUnit) e probe real contra a DLL nativa do `srtg-1.0.2-1.20.1-forge.jar` (`apiVersion=10`, determinismo entre handles simultâneos, `lod(64x64, step=16)` em ~`73 ms` após aquecimento do continente).
+
 ## 0.3.9
 
 ### 默认预测线程更少，原版远景加载大幅提速
